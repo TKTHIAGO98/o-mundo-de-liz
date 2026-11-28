@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>O Mundo de Liz - Fase 1-1</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    body {
+      background-color: #1a1c2c;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Press Start 2P', monospace, sans-serif;
+      color: #fff;
+      overflow: hidden;
+    }
+
+    #game-wrapper {
+      position: relative;
+      border: 6px solid #000;
+      border-radius: 8px;
+      box-shadow: 0 12px 35px rgba(0, 0, 0, 0.7);
+      background: #147df5;
+    }
+
+    canvas {
+      display: block;
+      image-rendering: pixelated;
+      image-rendering: crisp-edges;
+    }
+
+    .controls-hint {
+      margin-top: 14px;
+      font-size: 11px;
+      color: #cbd5e1;
+      text-align: center;
+      line-height: 1.8;
+    }
+
+    .key {
+      background: #334155;
+      border: 2px solid #94a3b8;
+      border-radius: 4px;
+      padding: 2px 6px;
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="game-wrapper">
+    <canvas id="gameCanvas" width="960" height="540"></canvas>
+  </div>
+
+  <div class="controls-hint">
+    <span class="key">ESPAÇO</span> ou <span class="key">↑</span> Pular (Salto Longo)  | 
+    <span class="key">↓</span> ou <span class="key">S</span> Abaixar  | 
+    Pegue 🍫 e 🥤 para ganhar vidas (Máx: 5)
+  </div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ==========================================
+// IMAGEM DE CAPA (SALVE A FOTO COMO capa.jpg)
+// ==========================================
+const coverImg = new Image();
+let coverLoaded = false;
+coverImg.onload = () => { coverLoaded = true; };
+coverImg.src = 'capa.jpg';
+
+// ==========================================
+// CONFIGURAÇÕES GERAIS DO JOGO
+// ==========================================
+const GROUND_Y = 445;
+const GRAVITY = 0.42;       // Gravidade suavizada para aumentar a distância horizontal do salto
+const JUMP_FORCE = -13.2;   // Tempo no ar ampliado (~63 frames de voo)
+const LEVEL_LENGTH = 21600; // Trajeto 3x mais longo
+
+let gameState = 'START'; // START, PLAYING, GAMEOVER, VICTORY
+let lives = 5;
+const MAX_LIVES = 5;
+let score = 0;
+let distance = 0;
+let gameSpeed = 1.55;
+let frameCount = 0;
+let invulnerableTimer = 0;
+let floatingTexts = [];
+
+// ==========================================
+// GERADOR DE SPRITES EM PIXEL ART
+// ==========================================
+function createPixelSprite(matrix, palette, scale = 3) {
+  const c = document.createElement('canvas');
+  const h = matrix.length;
+  const w = matrix[0].length;
+  c.width = w * scale;
+  c.height = h * scale;
+  const xctx = c.getContext('2d');
+  for (let r = 0; r < h; r++) {
+    for (let col = 0; col < w; col++) {
+      const ch = matrix[r][col];
+      if (ch !== '.' && palette[ch]) {
+        xctx.fillStyle = palette[ch];
+        xctx.fillRect(col * scale, r * scale, scale, scale);
+      }
+    }
+  }
+  return c;
+}
+
+const lizPalette = {
+  'K': '#111111',
+  'H': '#4a2511',
+  'h': '#6e3b1e',
+  'P': '#ff85c0',
+  'w': '#ffffff',
+  'S': '#d98a5b',
+  's': '#b5693d',
+  'E': '#1a1a1a',
+  'B': '#1d4ed8',
+  'b': '#3b82f6',
+  'G': '#cbd5e1'
+};
+
+const lizRun1Matrix = [
+  "....KKKKKK............",
+  "...KHHHHHHK...........",
+  "..KHHhHHHHHK..........",
+  ".KHHwPKKHHHHK.........",
+  "KHHPPwHHSSSSSK........",
+  "KHHHHHHSSSSSSSK.......",
+  ".KHHHHHSSSSESSSK......",
+  "..KKKKKSSSSESSSK......",
+  "......KSSSSSSSSK......",
+  "......KSSSSsSSK.......",
+  ".......KKKKKKK........",
+  "......KBBBBBBBK.......",
+  ".....KwwwwwwwwwK......",
+  "....KwwwwwwwwwwwK.....",
+  "....KwwKwwwwwKwwK.....",
+  "....KSSKwwwwwKSSK.....",
+  "....KSSKwwwwwKSSK.....",
+  ".....KK.KBBBBBK.......",
+  "........KBBBBwK.......",
+  ".......KBBBBBBwK......",
+  "......KSSK..KSSK......",
+  ".....KSSK....KSSK.....",
+  "....KbbBK....KbbBK....",
+  "...KbbbbK....KbbbbK...",
+  "...KwwwwK....KwwwwK...",
+  "....KKKK......KKKK....",
+  "......................",
+  "......................"
+];
+
+const lizRun2Matrix = [
+  "......................",
+  "....KKKKKK............",
+  "...KHHHHHHK...........",
+  "..KHHhHHHHHK..........",
+  ".KHHwPKKHHHHK.........",
+  "KHHPPwHHSSSSSK........",
+  "KHHHHHHSSSSSSSK.......",
+  ".KHHHHHSSSSESSSK......",
+  "..KKKKKSSSSESSSK......",
+  "......KSSSSSSSSK......",
+  "......KSSSSsSSK.......",
+  ".......KKKKKKK........",
+  "......KBBBBBBBK.......",
+  ".....KwwwwwwwwwK......",
+  ".....KwwwwwwwwwK......",
+  "......KwwKwwKwwK......",
+  "......KSSKwwKSSK......",
+  ".......KKBBBBKK.......",
+  "........KBBBBwK.......",
+  "........KBBBBwK.......",
+  "........KSSKSSK.......",
+  ".......KSSK.KSSK......",
+  "......KbbBK.KbbBK.....",
+  ".....KbbbbK.KbbbbK....",
+  ".....KwwwwK.KwwwwK....",
+  "......KKKK...KKKK.....",
+  "......................",
+  "......................"
+];
+
+const lizDuckMatrix = [
+  "........................",
+  "....KKKKKK..............",
+  "...KHHHHHHK.............",
+  "..KHHhHHHHHK............",
+  ".KHHwPKKHHHHK...........",
+  "KHHPPwHHSSSSSK..........",
+  "KHHHHHHSSSSSSSK.........",
+  ".KHHHHHSSSSESSSK........",
+  "..KKKKKSSSSESSSK........",
+  "......KSSSSSSSSK........",
+  ".....KwwwwwwwwwwK.......",
+  "....KSSwwwwwwwwSSK......",
+  "....KBBBBBBBBBBBBK......",
+  "...KbbbbK....KbbbbK.....",
+  "...KwwwwK....KwwwwK.....",
+  "....KKKK......KKKK......",
+  "........................"
+];
+
+const lizHudMatrix = [
+  "...KKKKKK.....",
+  "..KHHHHHHK....",
+  ".KHHwPKKHHK...",
+  "KHHPPwHHSSSK..",
+  "KHHHHHHSSSSSK.",
+  ".KHHHHHSSESSSK",
+  "..KKKKKSSESSSK",
+  "......KSSSSSSK",
+  "......KSSSSsK.",
+  ".......KKKKK.."
+];
+
+const spriteLiz1 = createPixelSprite(lizRun1Matrix, lizPalette, 3);
+const spriteLiz2 = createPixelSprite(lizRun2Matrix, lizPalette, 3);
+const spriteLizDuck = createPixelSprite(lizDuckMatrix, lizPalette, 3);
+const spriteLizHud = createPixelSprite(lizHudMatrix, lizPalette, 3);
+
+// ==========================================
+// JOGADORA (LIZ)
+// ==========================================
+const liz = {
+  x: 130,
+  y: GROUND_Y - 84,
+  w: 54,
+  h: 84,
+  vy: 0,
+  grounded: true,
+  ducking: false,
+
+  jump() {
+    if (this.grounded && !this.ducking) {
+      this.vy = JUMP_FORCE;
+      this.grounded = false;
+    }
+  },
+
+  setDuck(state) {
+    if (state && this.grounded) {
+      this.ducking = true;
+      this.h = 51;
+      this.y = GROUND_Y - this.h;
+    } else if (!state) {
+      this.ducking = false;
+      this.h = 84;
+      if (this.grounded) this.y = GROUND_Y - this.h;
+    }
+  },
+
+  update() {
+    if (!this.grounded) {
+      this.vy += GRAVITY;
+      this.y += this.vy;
+      if (this.y >= GROUND_Y - this.h) {
+        this.y = GROUND_Y - this.h;
+        this.vy = 0;
+        this.grounded = true;
+      }
+    }
+  },
+
+  draw() {
+    if (invulnerableTimer > 0 && Math.floor(frameCount / 4) % 2 === 0) return;
+
+    if (this.ducking) {
+      ctx.drawImage(spriteLizDuck, this.x - 8, this.y);
+    } else {
+      const currentSprite = (Math.floor(frameCount / 12) % 2 === 0 || !this.grounded)
+        ? spriteLiz1
+        : spriteLiz2;
+      ctx.drawImage(currentSprite, this.x - 6, this.y);
+    }
+  }
+};
+
+// ==========================================
+// OBSTÁCULOS E ITENS COLECIONÁVEIS
+// ==========================================
+let entities = [];
+let nextSpawnX = 650;
+
+function spawnEntity(worldX) {
+  const roll = Math.random();
+
+  if (roll < 0.24) {
+    const isCoke = Math.random() < 0.5;
+    const highPos = Math.random() < 0.45;
+    entities.push({
+      type: isCoke ? 'COKE' : 'CHOCOLATE',
+      worldX,
+      y: highPos ? GROUND_Y - 145 : GROUND_Y - 48,
+      w: 32,
+      h: 40,
+      collected: false
+    });
+    return;
+  }
+
+  const obstacleTypes = [
+    'CAT',
+    'BANANA',
+    'POOP',
+    'RIVER',
+    'MONKEY',
+    'WIRE',
+    'BIRD'
+  ];
+
+  const chosen = obstacleTypes[Math.floor(Math.random() * obstacleTypes.length)];
+
+  if (chosen === 'CAT') {
+    entities.push({ type: 'CAT', worldX, y: GROUND_Y - 38, w: 42, h: 38 });
+  } else if (chosen === 'BANANA') {
+    entities.push({ type: 'BANANA', worldX, y: GROUND_Y - 28, w: 36, h: 28 });
+  } else if (chosen === 'POOP') {
+    entities.push({ type: 'POOP', worldX, y: GROUND_Y - 30, w: 34, h: 30 });
+  } else if (chosen === 'RIVER') {
+    entities.push({ type: 'RIVER', worldX, y: GROUND_Y, w: 115, h: 95 });
+  } else if (chosen === 'MONKEY') {
+    entities.push({ type: 'MONKEY', worldX, y: GROUND_Y - 145, w: 46, h: 86 });
+  } else if (chosen === 'WIRE') {
+    entities.push({ type: 'WIRE', worldX, y: GROUND_Y - 125, w: 90, h: 66 });
+  } else if (chosen === 'BIRD') {
+    entities.push({ type: 'BIRD', worldX, y: GROUND_Y - 96, w: 44, h: 32, speedBonus: 0.55 });
+  }
+}
+
+function drawEntity(ent, screenX) {
+  ctx.save();
+
+  if (ent.type === 'CAT') {
+    ctx.fillStyle = '#111111';
+    ctx.fillRect(screenX + 6, ent.y + 14, 28, 20);
+    ctx.fillRect(screenX + 22, ent.y + 4, 16, 14);
+    ctx.fillRect(screenX + 23, ent.y, 4, 5);
+    ctx.fillRect(screenX + 33, ent.y, 4, 5);
+    ctx.fillRect(screenX + 2, ent.y + 4, 5, 14);
+    ctx.fillRect(screenX + 8, ent.y + 32, 5, 6);
+    ctx.fillRect(screenX + 26, ent.y + 32, 5, 6);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(screenX + 27, ent.y + 8, 3, 3);
+    ctx.fillRect(screenX + 33, ent.y + 8, 3, 3);
+
+  } else if (ent.type === 'BANANA') {
+    ctx.fillStyle = '#111';
+    ctx.fillRect(screenX + 12, ent.y, 8, 6);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(screenX + 6, ent.y + 6, 22, 16);
+    ctx.fillRect(screenX + 2, ent.y + 18, 10, 10);
+    ctx.fillRect(screenX + 24, ent.y + 18, 10, 10);
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(screenX + 12, ent.y + 10, 10, 12);
+
+  } else if (ent.type === 'POOP') {
+    ctx.fillStyle = '#5c3317';
+    ctx.fillRect(screenX + 4, ent.y + 20, 26, 10);
+    ctx.fillRect(screenX + 8, ent.y + 11, 18, 9);
+    ctx.fillRect(screenX + 12, ent.y + 4, 10, 7);
+    ctx.fillRect(screenX + 15, ent.y, 4, 4);
+    ctx.fillStyle = '#111';
+    const flyOffset = Math.sin(frameCount * 0.25) * 4;
+    ctx.fillRect(screenX + 16 + flyOffset, ent.y - 10, 4, 4);
+
+  } else if (ent.type === 'RIVER') {
+    ctx.fillStyle = '#0284c7';
+    ctx.fillRect(screenX, GROUND_Y, ent.w, 95);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(screenX, GROUND_Y, ent.w, 12);
+    ctx.fillStyle = '#e0f2fe';
+    const wave = (frameCount % 20) < 10 ? 0 : 12;
+    ctx.fillRect(screenX + 12 + wave, GROUND_Y + 4, 24, 4);
+    ctx.fillRect(screenX + 62 - wave, GROUND_Y + 4, 24, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(screenX - 4, GROUND_Y, 6, 95);
+    ctx.fillRect(screenX + ent.w - 2, GROUND_Y, 6, 95);
+
+  } else if (ent.type === 'MONKEY') {
+    ctx.fillStyle = '#5c3317';
+    ctx.fillRect(screenX - 15, 0, 16, ent.y + 10);
+    ctx.fillRect(screenX - 15, ent.y, 75, 12);
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(screenX - 25, 0, 100, 45);
+    ctx.fillStyle = '#22c55e';
+    ctx.fillRect(screenX - 15, 10, 80, 30);
+
+    ctx.fillStyle = '#78350f';
+    ctx.fillRect(screenX + 20, ent.y + 8, 6, 18);
+    ctx.fillRect(screenX + 10, ent.y + 24, 24, 28);
+    ctx.fillRect(screenX + 8, ent.y + 50, 28, 24);
+    ctx.fillStyle = '#fcd34d';
+    ctx.fillRect(screenX + 12, ent.y + 55, 20, 15);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(screenX + 15, ent.y + 58, 4, 4);
+    ctx.fillRect(screenX + 25, ent.y + 58, 4, 4);
+
+  } else if (ent.type === 'WIRE') {
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(screenX + ent.w - 14, 0, 14, ent.y + 62);
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(screenX - 10, ent.y + 15, ent.w + 15, 5);
+    ctx.fillRect(screenX - 10, ent.y + 42, ent.w + 15, 5);
+    if (Math.floor(frameCount / 6) % 2 === 0) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(screenX + 25, ent.y + 34, 14, 18);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(screenX + 29, ent.y + 38, 6, 10);
+    }
+
+  } else if (ent.type === 'BIRD') {
+    const wingUp = Math.floor(frameCount / 6) % 2 === 0;
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(screenX + 8, ent.y + 8, 28, 16);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(screenX, ent.y + 12, 8, 6);
+    ctx.fillStyle = '#111';
+    ctx.fillRect(screenX + 12, ent.y + 11, 4, 4);
+    ctx.fillStyle = '#fca5a5';
+    if (wingUp) {
+      ctx.fillRect(screenX + 16, ent.y, 12, 10);
+    } else {
+      ctx.fillRect(screenX + 16, ent.y + 18, 12, 10);
+    }
+
+  } else if (ent.type === 'CHOCOLATE') {
+    const bob = Math.sin(frameCount * 0.1) * 4;
+    const y = ent.y + bob;
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(screenX, y + 14, 30, 26);
+    ctx.fillStyle = '#5c2d16';
+    ctx.fillRect(screenX + 2, y + 2, 26, 14);
+    ctx.fillStyle = '#7c3f20';
+    ctx.fillRect(screenX + 5, y + 4, 8, 8);
+    ctx.fillRect(screenX + 17, y + 4, 8, 8);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(screenX + 4, y + 22, 22, 6);
+
+  } else if (ent.type === 'COKE') {
+    const bob = Math.sin(frameCount * 0.1) * 4;
+    const y = ent.y + bob;
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillRect(screenX + 4, y, 22, 4);
+    ctx.fillRect(screenX + 4, y + 36, 22, 4);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(screenX + 2, y + 4, 26, 32);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(screenX + 4, y + 16, 22, 4);
+    ctx.fillRect(screenX + 8, y + 20, 14, 3);
+  }
+
+  ctx.restore();
+}
+
+// ==========================================
+// CENÁRIO & COLÉGIO NACIONAL (PIXEL ART)
+// ==========================================
+function drawBackground() {
+  ctx.fillStyle = '#1877f2';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const sunX = 720;
+  const sunY = 85;
+  ctx.fillStyle = 'rgba(253, 224, 71, 0.25)';
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, 58, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(sunX - 32, sunY - 32, 64, 64);
+  ctx.fillStyle = '#fef08a';
+  ctx.fillRect(sunX - 24, sunY - 24, 48, 48);
+
+  const clouds = [120, 380, 620, 880, 1150];
+  ctx.fillStyle = '#ffffff';
+  clouds.forEach((cx, i) => {
+    const x = ((cx - distance * 0.15) % 1200 + 1200) % 1200 - 120;
+    const y = 75 + (i % 2) * 35;
+    ctx.fillRect(x, y + 12, 96, 20);
+    ctx.fillRect(x + 16, y, 64, 16);
+    ctx.fillRect(x + 32, y - 10, 32, 12);
+  });
+
+  ctx.fillStyle = '#2563eb';
+  for (let i = 0; i < 12; i++) {
+    const bx = ((i * 180 - distance * 0.25) % 1400 + 1400) % 1400 - 150;
+    const bh = 130 + (i % 3) * 45;
+    ctx.fillRect(bx, GROUND_Y - bh - 50, 95, bh + 50);
+  }
+
+  ctx.fillStyle = '#15803d';
+  for (let i = 0; i < 16; i++) {
+    const tx = ((i * 130 - distance * 0.4) % 1400 + 1400) % 1400 - 100;
+    ctx.fillRect(tx, GROUND_Y - 125, 110, 90);
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(tx + 15, GROUND_Y - 140, 80, 40);
+    ctx.fillStyle = '#15803d';
+  }
+
+  const fenceSpacing = 220;
+  const startFence = -(distance % fenceSpacing);
+  for (let fx = startFence; fx < canvas.width + fenceSpacing; fx += fenceSpacing) {
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(fx, GROUND_Y - 72, fenceSpacing, 5);
+    ctx.fillRect(fx, GROUND_Y - 14, fenceSpacing, 5);
+    for (let bar = 16; bar < fenceSpacing - 24; bar += 16) {
+      ctx.fillRect(fx + bar, GROUND_Y - 80, 4, 72);
+    }
+    ctx.fillStyle = '#ea580c';
+    ctx.fillRect(fx - 16, GROUND_Y - 86, 32, 78);
+    ctx.fillStyle = '#9a3412';
+    ctx.fillRect(fx - 18, GROUND_Y - 90, 36, 6);
+  }
+}
+
+function drawGround() {
+  ctx.fillStyle = '#cbd5e1';
+  ctx.fillRect(0, GROUND_Y - 12, canvas.width, 12);
+  ctx.fillStyle = '#94a3b8';
+  const tileOffset = -(distance % 48);
+  for (let x = tileOffset; x < canvas.width; x += 48) {
+    ctx.fillRect(x, GROUND_Y - 12, 3, 12);
+  }
+
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(0, GROUND_Y, canvas.width, 14);
+  ctx.fillStyle = '#15803d';
+  for (let x = tileOffset; x < canvas.width; x += 24) {
+    ctx.fillRect(x, GROUND_Y + 8, 12, 6);
+  }
+
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(0, GROUND_Y + 14, canvas.width, canvas.height - GROUND_Y - 14);
+  ctx.fillStyle = '#92400e';
+  for (let x = tileOffset; x < canvas.width; x += 48) {
+    ctx.fillRect(x + 6, GROUND_Y + 22, 20, 16);
+    ctx.fillRect(x + 28, GROUND_Y + 46, 18, 16);
+  }
+
+  entities.forEach(ent => {
+    if (ent.type === 'RIVER') {
+      const screenX = ent.worldX - distance;
+      if (screenX > -150 && screenX < canvas.width + 150) {
+        drawEntity(ent, screenX);
+      }
+    }
+  });
+}
+
+// ==========================================
+// PRÉDIO FINAL: COLÉGIO NACIONAL (CN MÉDIO)
+// ==========================================
+function drawSchool(overrideX = null) {
+  const schoolScreenX = overrideX !== null ? overrideX : (LEVEL_LENGTH - distance);
+  if (schoolScreenX > canvas.width + 100) return;
+
+  const sx = schoolScreenX;
+  const sw = 480;
+  const sh = 385;
+  const sy = GROUND_Y - sh;
+
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(sx, sy, sw, sh);
+  ctx.strokeStyle = '#111';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(sx, sy, sw, sh);
+
+  ctx.fillStyle = '#ea580c';
+  ctx.fillRect(sx - 8, sy - 14, sw + 16, 16);
+
+  ctx.fillStyle = '#111';
+  ctx.font = 'bold 21px "Press Start 2P", monospace';
+  ctx.fillText('COLÉGIO NACIONAL', sx + 48, sy + 44);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('COLÉGIO NACIONAL', sx + 45, sy + 41);
+
+  ctx.fillStyle = '#0284c7';
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 4; col++) {
+      const wx = sx + 26 + col * 112;
+      const wy = sy + 68 + row * 72;
+      ctx.fillRect(wx, wy, 92, 52);
+      ctx.strokeStyle = '#1e3a8a';
+      ctx.lineWidth = 3;
+      ctx.strokeRect(wx, wy, 92, 52);
+    }
+  }
+
+  ctx.fillStyle = '#1d4ed8';
+  ctx.fillRect(sx + 216, sy + 64, 48, 195);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(sx + 220, sy + 68, 40, 26);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.font = 'bold 14px "Press Start 2P", monospace';
+  ctx.fillText('CN', sx + 226, sy + 88);
+
+  ctx.fillStyle = '#ffffff';
+  const letras = ['M', 'É', 'D', 'I', 'O'];
+  letras.forEach((l, idx) => {
+    ctx.fillText(l, sx + 232, sy + 118 + idx * 24);
+  });
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(sx + 145, sy + 266, 190, 36);
+  ctx.strokeStyle = '#111';
+  ctx.strokeRect(sx + 145, sy + 266, 190, 36);
+  ctx.fillStyle = '#1d4ed8';
+  ctx.font = 'bold 16px "Press Start 2P", monospace';
+  ctx.fillText('CN', sx + 154, sy + 292);
+  ctx.fillStyle = '#111';
+  ctx.font = 'bold 9px "Press Start 2P", monospace';
+  ctx.fillText('COLÉGIO', sx + 195, sy + 281);
+  ctx.fillText('NACIONAL', sx + 195, sy + 295);
+
+  ctx.fillStyle = '#1e3a8a';
+  ctx.fillRect(sx + 165, sy + 302, 150, 83);
+  ctx.fillStyle = '#60a5fa';
+  ctx.fillRect(sx + 185, sy + 308, 110, 77);
+
+  const pulse = Math.sin(frameCount * 0.15) * 3;
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(sx + 240, sy + 348, 26 + pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.arc(sx + 240, sy + 348, 17, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#ca8a04';
+  ctx.font = 'bold 20px "Press Start 2P", monospace';
+  ctx.fillText('>', sx + 231, sy + 357);
+
+  const px = sx + sw + 28;
+  ctx.fillStyle = '#78350f';
+  ctx.fillRect(px, GROUND_Y - 220, 18, 220);
+  ctx.fillStyle = '#16a34a';
+  ctx.fillRect(px - 45, GROUND_Y - 245, 110, 22);
+  ctx.fillRect(px - 30, GROUND_Y - 265, 80, 22);
+  ctx.fillRect(px - 55, GROUND_Y - 220, 45, 18);
+  ctx.fillRect(px + 28, GROUND_Y - 220, 45, 18);
+}
+
+// ==========================================
+// HUD (VIDAS, PONTOS E FASE 1-1)
+// ==========================================
+function drawHUD() {
+  ctx.drawImage(spriteLizHud, 22, 18);
+
+  ctx.fillStyle = '#111';
+  ctx.font = '18px "Press Start 2P", monospace';
+  ctx.fillText(`x 0${lives}`, 76, 44);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(`x 0${lives}`, 73, 41);
+
+  for (let i = 0; i < MAX_LIVES; i++) {
+    ctx.fillStyle = i < lives ? '#ef4444' : 'rgba(0,0,0,0.4)';
+    const hx = 175 + i * 26;
+    const hy = 25;
+    ctx.fillRect(hx + 2, hy, 6, 4);
+    ctx.fillRect(hx + 12, hy, 6, 4);
+    ctx.fillRect(hx, hy + 4, 20, 6);
+    ctx.fillRect(hx + 3, hy + 10, 14, 5);
+    ctx.fillRect(hx + 7, hy + 15, 6, 4);
+  }
+
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.arc(82, 72, 11, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.fillText(`x ${String(score).padStart(2, '0')}`, 104, 81);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(`x ${String(score).padStart(2, '0')}`, 101, 78);
+
+  ctx.fillStyle = '#111';
+  ctx.fillText('FASE 1-1', canvas.width - 178, 44);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('FASE 1-1', canvas.width - 181, 41);
+
+  const progress = Math.min(1, distance / LEVEL_LENGTH);
+  ctx.fillStyle = 'rgba(0,0,0,0.45)';
+  ctx.fillRect(canvas.width - 181, 56, 152, 12);
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(canvas.width - 179, 58, 148 * progress, 8);
+}
+
+function addFloatingText(text, x, y, color) {
+  floatingTexts.push({ text, x, y, color, timer: 45 });
+}
+
+function drawFloatingTexts() {
+  for (let i = floatingTexts.length - 1; i >= 0; i--) {
+    const ft = floatingTexts[i];
+    ctx.font = '14px "Press Start 2P", monospace';
+    ctx.fillStyle = '#111';
+    ctx.fillText(ft.text, ft.x + 2, ft.y + 2);
+    ctx.fillStyle = ft.color;
+    ctx.fillText(ft.text, ft.x, ft.y);
+    ft.y -= 1;
+    ft.timer--;
+    if (ft.timer <= 0) floatingTexts.splice(i, 1);
+  }
+}
+
+// ==========================================
+// TELA DE CAPA INICIAL
+// ==========================================
+function drawStartCover() {
+  if (coverLoaded) {
+    // Desenha a foto enviada em tela cheia
+    ctx.drawImage(coverImg, 0, 0, canvas.width, canvas.height);
+    // Sombra suave para dar contraste ao título e botão
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.38)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  } else {
+    // Caso capa.jpg ainda não tenha sido salva na pasta, exibe o cenário da capa
+    drawBackground();
+    drawGround();
+    drawSchool(395);
+    ctx.drawImage(spriteLiz1, 180, GROUND_Y - 84);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.textAlign = 'center';
+
+  // Título "O MUNDO DE LIZ" com contorno escuro
+  ctx.font = '40px "Press Start 2P", monospace';
+  ctx.fillStyle = '#000000';
+  ctx.fillText('O MUNDO DE LIZ', canvas.width / 2 + 5, 175);
+  ctx.fillStyle = '#facc15';
+  ctx.fillText('O MUNDO DE LIZ', canvas.width / 2, 170);
+
+  // Subtítulo com faixa de fundo
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+  ctx.fillRect(canvas.width / 2 - 330, 212, 660, 36);
+  ctx.font = '14px "Press Start 2P", monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('AJUDE A LIZ A CHEGAR AO COLÉGIO NACIONAL!', canvas.width / 2, 236);
+
+  // Botão Iniciar
+  const pulse = Math.sin(frameCount * 0.1) * 3;
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(canvas.width / 2 - 195 - pulse / 2, 290 - pulse / 2, 390 + pulse, 58 + pulse);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(canvas.width / 2 - 195 - pulse / 2, 290 - pulse / 2, 390 + pulse, 58 + pulse);
+
+  ctx.fillStyle = '#111111';
+  ctx.font = '16px "Press Start 2P", monospace';
+  ctx.fillText('PRESSIONE ESPAÇO', canvas.width / 2 + 2, 327);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('PRESSIONE ESPAÇO', canvas.width / 2, 325);
+
+  ctx.textAlign = 'left';
+}
+
+// ==========================================
+// COLISÃO E LOOP PRINCIPAL
+// ==========================================
+function checkCollision(a, b) {
+  const pad = 8;
+  return (
+    a.x + pad < b.x + b.w - pad &&
+    a.x + a.w - pad > b.x + pad &&
+    a.y + pad < b.y + b.h - pad &&
+    a.y + a.h - pad > b.y + pad
+  );
+}
+
+function resetGame() {
+  lives = 5;
+  score = 0;
+  distance = 0;
+  gameSpeed = 1.55;
+  invulnerableTimer = 0;
+  entities = [];
+  floatingTexts = [];
+  nextSpawnX = 650;
+  liz.y = GROUND_Y - 84;
+  liz.vy = 0;
+  liz.grounded = true;
+  liz.setDuck(false);
+  gameState = 'PLAYING';
+}
+
+function update() {
+  frameCount++;
+
+  if (gameState !== 'PLAYING') return;
+
+  distance += gameSpeed;
+  gameSpeed = 1.55 + (distance / LEVEL_LENGTH) * 0.575;
+
+  if (invulnerableTimer > 0) invulnerableTimer--;
+
+  liz.update();
+
+  if (nextSpawnX < distance + canvas.width + 200 && nextSpawnX < LEVEL_LENGTH - 320) {
+    spawnEntity(nextSpawnX);
+    nextSpawnX += 310 + Math.random() * 210;
+  }
+
+  for (let i = entities.length - 1; i >= 0; i--) {
+    const ent = entities[i];
+    if (ent.speedBonus) ent.worldX -= ent.speedBonus;
+
+    const screenX = ent.worldX - distance;
+
+    if (screenX < -200) {
+      entities.splice(i, 1);
+      continue;
+    }
+
+    const box = { x: screenX, y: ent.y, w: ent.w, h: ent.h };
+
+    if (ent.type === 'RIVER') {
+      box.y = GROUND_Y - 6;
+      box.h = 30;
+    }
+
+    if (checkCollision(liz, box)) {
+      if (ent.type === 'CHOCOLATE' || ent.type === 'COKE') {
+        score++;
+        if (lives < MAX_LIVES) {
+          lives++;
+          addFloatingText('+1 VIDA!', liz.x, liz.y - 12, '#4ade80');
+        } else {
+          addFloatingText('+1 DOCE!', liz.x, liz.y - 12, '#facc15');
+        }
+        entities.splice(i, 1);
+      } else if (invulnerableTimer === 0) {
+        lives--;
+        invulnerableTimer = 75;
+        addFloatingText('-1 VIDA!', liz.x, liz.y - 12, '#f87171');
+        if (lives <= 0) {
+          gameState = 'GAMEOVER';
+        }
+      }
+    }
+  }
+
+  if (distance >= LEVEL_LENGTH + 180) {
+    gameState = 'VICTORY';
+  }
+}
+
+function drawOverlayScreen(title, subtitle, buttonText, titleColor) {
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.textAlign = 'center';
+  ctx.font = '34px "Press Start 2P", monospace';
+  ctx.fillStyle = '#000';
+  ctx.fillText(title, canvas.width / 2 + 4, 204);
+  ctx.fillStyle = titleColor;
+  ctx.fillText(title, canvas.width / 2, 200);
+
+  ctx.font = '14px "Press Start 2P", monospace';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(subtitle, canvas.width / 2, 260);
+
+  ctx.fillStyle = '#22c55e';
+  ctx.fillRect(canvas.width / 2 - 190, 305, 380, 56);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(canvas.width / 2 - 190, 305, 380, 56);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '15px "Press Start 2P", monospace';
+  ctx.fillText(buttonText, canvas.width / 2, 340);
+  ctx.textAlign = 'left';
+}
+
+function draw() {
+  if (gameState === 'START') {
+    drawStartCover();
+    return;
+  }
+
+  drawBackground();
+  drawGround();
+  drawSchool();
+
+  entities.forEach(ent => {
+    if (ent.type !== 'RIVER') {
+      const screenX = ent.worldX - distance;
+      if (screenX > -150 && screenX < canvas.width + 150) {
+        drawEntity(ent, screenX);
+      }
+    }
+  });
+
+  liz.draw();
+  drawHUD();
+  drawFloatingTexts();
+
+  if (gameState === 'GAMEOVER') {
+    drawOverlayScreen(
+      'FIM DE JOGO!',
+      'A LIZ TROPEÇOU NO CAMINHO DA ESCOLA.',
+      'JOGAR NOVAMENTE',
+      '#f87171'
+    );
+  } else if (gameState === 'VICTORY') {
+    drawOverlayScreen(
+      'PARABÉNS, LIZ!',
+      `CHEGOU AO COLÉGIO NACIONAL COM ${lives} VIDAS!`,
+      'JOGAR DE NOVO',
+      '#4ade80'
+    );
+  }
+}
+
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ==========================================
+// CONTROLES DE TECLADO E CLIQUE
+// ==========================================
+window.addEventListener('keydown', (e) => {
+  if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) {
+    e.preventDefault();
+  }
+
+  if (gameState !== 'PLAYING' && (e.code === 'Space' || e.code === 'Enter')) {
+    resetGame();
+    return;
+  }
+
+  if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+    liz.jump();
+  }
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+    liz.setDuck(true);
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'ArrowDown' || e.code === 'KeyS') {
+    liz.setDuck(false);
+  }
+});
+
+canvas.addEventListener('click', () => {
+  if (gameState !== 'PLAYING') {
+    resetGame();
+  } else {
+    liz.jump();
+  }
+});
+
+loop();
+</script>
+</body>
+</html>
